@@ -5,7 +5,8 @@ title: Camera Support
 # Camera Support
 
 
-The extended firmware includes hardware-accelerated camera support with WebRTC streaming.
+With the Paxx12 internal camera driver selected, **WebRTC Player** in Firmware
+Config opens `/webcam/webrtc` directly. The camera index remains at `/webcam/`.
 
 ## Features
 

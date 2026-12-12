@@ -291,7 +291,6 @@ async function refreshAllChannels() {
 
     try {
         const gcodes = [];
-        for (let i = 0; i < 4; i++) gcodes.push(`FILAMENT_DT_CLEAR CHANNEL=${i}`);
         for (let i = 0; i < 4; i++) gcodes.push(`FILAMENT_DT_UPDATE CHANNEL=${i}`);
         await sendGcode(gcodes.join('\n'));
     } catch (err) {
@@ -305,7 +304,7 @@ async function refreshAllChannels() {
 async function refreshSingleChannel(channel) {
     if (!wsReady) { showStatus('Waiting for connection…', 'info'); return; }
     try {
-        await sendGcode(`FILAMENT_DT_CLEAR CHANNEL=${channel}\nFILAMENT_DT_UPDATE CHANNEL=${channel}`);
+        await sendGcode(`FILAMENT_DT_UPDATE CHANNEL=${channel}`);
     } catch (err) {
         showStatus(`Refresh failed: ${err.message}`, 'error');
     }
@@ -413,6 +412,7 @@ function parseChannelInfo(i, fd, fdState, ptc) {
         channel: i,
         present,
         filament_exists: filamentExists,
+        detecting: fdState === FD_STATE_DETECTING,
         official: isOfficial,
         uid,
         card_type: cardType,
@@ -815,10 +815,14 @@ function defaultFilamentName(material, variant, color) {
 }
 
 function canCreateSpool(channel) {
-    // A channel that already has a spool needs the Assign tab to change it,
-    // not a second spool for the same filament. Only the UID is required:
-    // SpoolLink resolves by UID, so a blank tag works as well as a coded one.
-    return !!(channel?.spool_id == null && normalizeUid(channel?.uid));
+    return !!channel && channel.spool_id == null && !channel.detecting;
+}
+
+function spoolMetadata(channel) {
+    // A blank tag must not inherit details from a previous roll.
+    if (normalizeUid(channel?.uid)) return channel.rfid_data || {};
+    const f = channel?.filament || {};
+    return { vendor: f.brand, type: f.type, variant: f.subtype, color: f.first_color };
 }
 
 // Whether the tag carries enough filament data to seed the whole form.
@@ -905,7 +909,7 @@ function buildSpoolPayload(filamentId, values) {
     const netWeight = finiteNumber(values?.net_weight);
     const tareWeight = finiteNumber(values?.tare_weight);
     if (!Number.isInteger(id) || id <= 0) throw new Error('A valid filament is required');
-    if (!uid) throw new Error('A valid RFID UID is required');
+    if (values?.uid && !uid) throw new Error('Invalid RFID UID');
     if (netWeight == null || netWeight <= 0) throw new Error('Net weight must be greater than zero');
 
     const payload = {
@@ -913,7 +917,7 @@ function buildSpoolPayload(filamentId, values) {
         initial_weight: netWeight,
         remaining_weight: netWeight,
     };
-    if (!spoolmanTagApi) payload.extra = { card_uids: encodeExtraString(uid) };
+    if (uid && !spoolmanTagApi) payload.extra = { card_uids: encodeExtraString(uid) };
     if (tareWeight != null && tareWeight >= 0) payload.spool_weight = tareWeight;
     return payload;
 }
@@ -1005,10 +1009,17 @@ function requestConfirmation(title, rows) {
 
 async function executeSpoolAssignment(channel, targetSpool, uid) {
     ensureChannelUid(channel, uid);
-    await sendGcode(`SET_SPOOL_ID LANE=E${channel} SPOOL_ID=${targetSpool.id}`);
+    const guard = uid ? '' : ' EXPECT_UNTAGGED=1';
+    await sendGcode(`SET_SPOOL_ID LANE=E${channel} SPOOL_ID=${targetSpool.id}${guard}`);
     if (!uid) {
-        // The gcode already succeeded, so a failed refresh must not be reported
-        // as a failed assignment; the periodic refresh catches up.
+        // SpoolLink resolves asynchronously. Verify the channel, not just the RPC.
+        for (const wait of [100, 250, 500, 1000, 2000, 3000]) {
+            await new Promise(resolve => setTimeout(resolve, wait));
+            if (channelsData.find(c => c.channel === channel)?.spool_id === targetSpool.id) break;
+        }
+        if (channelsData.find(c => c.channel === channel)?.spool_id !== targetSpool.id) {
+            throw new Error(`Spool #${targetSpool.id} not confirmed. Check the channel before retrying Assign.`);
+        }
         const spool = await fetchSpoolmanSpool(targetSpool.id);
         if (spool) spoolmanSpools.set(Number(spool.id), spool);
         rebuildFromCache();
@@ -1036,9 +1047,8 @@ const SPOOL_TAB_INTRO = {
     assign: 'Assigns an existing Spoolman spool to this extruder so its remaining weight is ' +
         'tracked while printing. A tag in the extruder is linked to that spool, and resolves ' +
         'to it automatically next time.',
-    create: 'Creates a new Spoolman spool for the tag in this extruder and assigns it. The ' +
-        'fields are seeded from the tag when it carries filament data; a filament with the ' +
-        'same brand, material, subtype and colour is reused rather than duplicated.',
+    create: 'Create and assign a spool with or without RFID. Check the details below. ' +
+        'Spoolman reuses a matching filament when available.',
 };
 
 function showSpoolTab(tab) {
@@ -1073,7 +1083,7 @@ async function openSpoolPicker(channel) {
         spoolPickerSpools = spools;
         spoolPickerCurrentId = ch ? ch.spool_id : null;
         spoolPickerSuggestedIds = new Set(
-            findMatchingSpools(spools, ch?.rfid_data).map(spool => Number(spool.id)));
+            findMatchingSpools(spools, spoolMetadata(ch)).map(spool => Number(spool.id)));
         renderSpoolList('');
     } catch (err) {
         list.innerHTML = `<div class="spoolman-empty">${escHtml(`Failed to load Spoolman: ${err.message}`)}</div>`;
@@ -1234,9 +1244,7 @@ async function clearSpoolForChannel(channel) {
 
 // ── Spool creation ────────────────────────────────────────────────────────
 
-// Spoolman records are created directly, and the new spool gets its UID right
-// away. Moving a UID between spools still goes through SET_SPOOL_ID, so
-// SpoolLink stays the single writer for UID movement.
+// Only link a UID when the reader reported a tag.
 
 function setCreateSpoolNotice(message, type = 'warning') {
     const notice = document.getElementById('create-spool-notice');
@@ -1303,11 +1311,13 @@ function prepareCreateSpoolForm(channelNumber) {
     if (!canCreateSpool(channel)) return;
 
     const uid = normalizeUid(channel.uid);
-    const metadata = channel.rfid_data || {};
-    createSpoolContext = { channel: channelNumber, uid, metadata, edited: new Set(), busy: false };
+    const metadata = spoolMetadata(channel);
+    createSpoolContext = { channel: channelNumber, uid, metadata, exists: channel.filament_exists, edited: new Set(), busy: false };
     document.getElementById('create-spool-uid').textContent = formatUid(uid);
     applyCreateSpoolDefaults(metadata);
-    if (!hasTagFilament(metadata)) {
+    if (!uid) {
+        setCreateSpoolNotice('No RFID detected. Verify the filament details. This spool will be assigned by ID only.');
+    } else if (!hasTagFilament(metadata)) {
         setCreateSpoolNotice('This tag carries no complete filament data. Fill in the filament ' +
             'details; the new spool is linked to the tag by its UID.');
     }
@@ -1334,9 +1344,19 @@ async function ensureSpoolmanVendor(vendors, vendorName, created) {
     return vendor;
 }
 
+function checkCreateChannel(context) {
+    const current = channelsData.find(c => c.channel === context.channel);
+    ensureChannelUid(context.channel, context.uid);
+    if (!current || current.detecting || (!context.uid &&
+            (current.spool_id != null || current.filament_exists !== context.exists ||
+             metadataKey(spoolMetadata(current)) !== metadataKey(context.metadata)))) {
+        throw new Error('Channel changed. Reopen Spoolman and check the assignment.');
+    }
+}
+
 async function handleCreateSpool(event) {
     event.preventDefault();
-    if (!createSpoolContext || createSpoolContext.busy) return;
+    if (!createSpoolContext || createSpoolContext.busy || createSpoolContext.createdId) return;
     const context = createSpoolContext;
     if (!event.currentTarget.reportValidity()) return;
 
@@ -1352,13 +1372,13 @@ async function handleCreateSpool(event) {
         const vendorName = cleanText(values.vendor);
         if (!vendorName) throw new Error('Brand is required');
 
-        ensureChannelUid(context.channel, context.uid);
+        checkCreateChannel(context);
         const [spools, vendors, filaments] = await Promise.all([
             fetchSpoolmanList('/v1/spool'),
             fetchSpoolmanList('/v1/vendor'),
             fetchSpoolmanList('/v1/filament'),
         ]);
-        ensureChannelUid(context.channel, context.uid);
+        checkCreateChannel(context);
 
         const owners = findUidOwners(spools, context.uid);
         if (owners.length > 1) {
@@ -1384,6 +1404,7 @@ async function handleCreateSpool(event) {
             created.push(`filament #${filament.id}`);
         }
 
+        checkCreateChannel(context);
         const spool = await spoolmanRequest('POST', '/v1/spool', {
             body: buildSpoolPayload(filament.id, {
                 uid: context.uid,
@@ -1392,27 +1413,30 @@ async function handleCreateSpool(event) {
             }),
         });
         if (!spool?.id) throw new Error('Spoolman did not return the created spool ID');
+        context.createdId = spool.id;
         created.push(`spool #${spool.id}`);
+        checkCreateChannel(context);
 
-        if (spoolmanTagApi) {
+        if (context.uid && spoolmanTagApi) {
             setCreateSpoolNotice(`Spool #${spool.id} created. Attaching its RFID tag…`);
             await spoolmanRequest('POST', `/v1/spool/${spool.id}/tag`, { body: { uid: context.uid } });
             created.push(`tag ${formatUid(context.uid)} on spool #${spool.id}`);
         }
 
-        setCreateSpoolNotice(`Spool #${spool.id} created. Linking and verifying its RFID…`);
+        setCreateSpoolNotice(`Spool #${spool.id} created. Assigning to the extruder…`);
         await executeSpoolAssignment(context.channel, spool, context.uid);
         finishCreateSpool(`Spool #${spool.id} created and assigned to Extruder ${context.channel + 1}`);
     } catch (err) {
-        // Nothing is rolled back: each record is valid on its own, and a retry
-        // reuses them rather than creating a second set.
-        const retained = created.length
-            ? ` Records already created were kept for a safe retry: ${created.join(', ')}.`
-            : '';
+        const retained = context.createdId
+            ? ` Spool #${context.createdId} was created. Check the channel, then use Assign if needed. Do not create it again.`
+            : created.length ? ` Saved: ${created.join(', ')}.` : '';
         setCreateSpoolNotice(`${err.message.replace(/\.$/, '')}.${retained}`, 'error');
         showStatus(`Create spool failed: ${err.message}`, 'error');
     } finally {
-        if (createSpoolContext === context) setCreateSpoolBusy(false);
+        if (createSpoolContext === context) {
+            setCreateSpoolBusy(false);
+            if (context.createdId) document.getElementById('create-spool-submit').disabled = true;
+        }
     }
 }
 
@@ -1550,10 +1574,9 @@ function initializeModals() {
             'MULTI_MODE=0',
             'ALPHA=255',
             'FORCE=1',
-        ].join(' ');
+        ];
         try {
-            showStatus('Applying RFID data…', 'info');
-            await sendGcode(gcode);
+            if (!await sendFilamentEdit(ch, rfid, gcode)) return;
             showStatus('RFID data applied', 'success');
         } catch (err) {
             showStatus(`Failed: ${err.message}`, 'error');
@@ -2060,20 +2083,41 @@ function openOverwriteModal(channel) {
         }
     }
 
-    const sources = [];
-    if (ch && ch.official) sources.push('an RFID tag');
-    if (ch && ch.spool_id != null) sources.push('Spoolman');
+    form.editingChannel = ch;
     const warningEl = document.getElementById('overwrite-warning');
-    if (sources.length) {
-        warningEl.textContent = `This extruder's filament is currently set from ${sources.join(' and ')}. Saving here will overwrite it.`;
-        warningEl.style.display = '';
-    } else {
-        warningEl.style.display = 'none';
-    }
+    warningEl.textContent = ch?.spool_id
+        ? `Edits affect the printer only. Spool #${ch.spool_id} stays assigned. For a different roll, use Spoolman → Assign.`
+        : ch?.official ? 'Saving will override the RFID details on this printer.' : '';
+    warningEl.style.display = warningEl.textContent ? '' : 'none';
 
     updateAllColorPreviews();
     openModal('overwrite-modal');
     resizeVisibleColorCanvases();
+}
+
+async function sendFilamentEdit(ch, edit, command) {
+    const f = ch.filament;
+    const original = { vendor: f.brand, type: f.type, variant: f.subtype, color: f.first_color };
+    const changed = metadataKey(original) !== metadataKey(edit) ||
+        (f.additional_colors || []).join(',') !== (edit.additional_colors || []).join(',');
+    if (ch.spool_id && changed) {
+        const describe = m => [m.vendor, m.type, m.variant, m.color && '#' + m.color].filter(Boolean).join(' ');
+        if (!await requestConfirmation(`Keep spool #${ch.spool_id} assigned?`, [
+            { label: 'Before', value: describe(original) },
+            { label: 'After', value: describe(edit) },
+            { label: 'Confirm', value: 'Only if this is the same physical spool. Usage will still be charged to it. For a replacement, cancel and use Assign.' },
+        ])) return false;
+    }
+    const current = channelsData.find(c => c.channel === ch.channel);
+    if (!current || current.detecting || current.spool_id !== ch.spool_id ||
+            current.filament_exists !== ch.filament_exists) {
+        throw new Error('Channel changed. Reopen the editor.');
+    }
+    ensureChannelUid(ch.channel, ch.uid);
+    command.push(`EXPECTED_SPOOL_ID=${ch.spool_id || 0}`);
+    if (ch.spool_id) command.push(`FILAMENT_SPOOL_ID=${ch.spool_id}`);
+    await sendGcode(command.join(' '));
+    return true;
 }
 
 async function handleOverwriteFilament(e) {
@@ -2101,11 +2145,11 @@ async function handleOverwriteFilament(e) {
         'MULTI_MODE=0',
         `ALPHA=${alphaDec}`,
         'FORCE=1',
-    ].join(' ');
+    ];
 
     try {
-        showStatus('Setting filament…', 'info');
-        await sendGcode(gcode);
+        const edit = { vendor: brand, type, variant: subtype, color: colors[0], additional_colors: colors.slice(1) };
+        if (!await sendFilamentEdit(e.target.editingChannel, edit, gcode)) return;
         closeModal('overwrite-modal');
         showStatus(`Extruder ${parseInt(channel) + 1} filament set`, 'success');
     } catch (err) {

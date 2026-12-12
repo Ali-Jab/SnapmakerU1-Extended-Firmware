@@ -100,8 +100,8 @@ The endpoint has three modes determined by the filament fields present in `info`
 | Mode | `info` content | `OFFICIAL` | Update path |
 |---|---|---|---|
 | Full update | One or more filament fields (± `CARD_UID`) | `true` | `_filament_info_update` called; `print_task_config` mirrored |
-| Tag present, no data | `CARD_UID` only | `false` | Direct assignment; if the slot was previously official, `_filament_info_update` is called to clear it |
-| Clear | Missing or empty | `false` | Direct assignment; filament fields reset to `FILAMENT_INFO_STRUCT` defaults |
+| Tag present, no data | `CARD_UID` only | `false` | A changed UID invalidates the previous spool. A matching UID keeps its assignment during resolution. |
+| No tag | Missing or empty | `false` | Reader data resets. An assigned spool keeps its ID and filament details. A previously official slot without a spool resets. |
 
 `CARD_UID` and `CARD_TYPE` are both popped before `has_params` is computed, so they never contribute to `OFFICIAL`. `CARD_TYPE` is populated automatically on hardware reads (`NTAG` via `filament_protocol_ndef`, `M1` via `filament_protocol`).
 
@@ -112,7 +112,7 @@ The endpoint has three modes determined by the filament fields present in `info`
 | Exporter | Event | Payload | Effect |
 |---|---|---|---|
 | `parse_error_exporter` | `tag_parse_error` | `{"channel": N, "info": {"CARD_UID": [...]}}` | UID-only set; captures the hardware UID even when the tag payload cannot be decoded |
-| `not_present_exporter` | `tag_not_present` | `{"channel": N}` | Clear; resets the slot when no tag is present |
+| `not_present_exporter` | `tag_not_present` | `{"channel": N}` | Report a missed read. A deliberate reset or detected removal uses `request_clear_filament_info`. |
 
 ## OpenSpool U1 Extended Format Input
 

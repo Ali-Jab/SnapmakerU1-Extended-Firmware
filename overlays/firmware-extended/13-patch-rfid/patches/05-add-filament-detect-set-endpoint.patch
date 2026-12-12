@@ -10,7 +10,7 @@
      def _ready(self):
          self.filament_feed_objects = self.printer.lookup_objects('filament_feed')
          self._fm175xx_reader = self.printer.lookup_object('fm175xx_reader')
-@@ -173,6 +176,70 @@
+@@ -173,6 +176,78 @@
  
          return error, info
  
@@ -69,7 +69,15 @@
 +            self._state[channel] = FILAMENT_DT_STATE_IDLE
 +
 +            ptc = self.printer.lookup_object('print_task_config', None)
-+            if has_params or ptc is not None and ptc.print_task_config['filament_official'][channel]:
++            # OpenRFID reports a miss during loading as a bare request.
++            # An unload or Reset uses request_clear_filament_info instead.
++            config = ptc.print_task_config if ptc is not None else {}
++            assigned = config.get('filament_spool_id', [0] * self._channel_nums)[channel]
++            uid = filament_info.get('CARD_UID') or []
++            changed_tag = any(uid) and uid != self._filament_info[channel].get('CARD_UID')
++            official = ptc is not None and config['filament_official'][channel]
++            replace = changed_tag if assigned else official
++            if has_params or replace:
 +                self._filament_info_update(channel, filament_info, True)
 +            else:
 +                self._filament_info[channel] = filament_info

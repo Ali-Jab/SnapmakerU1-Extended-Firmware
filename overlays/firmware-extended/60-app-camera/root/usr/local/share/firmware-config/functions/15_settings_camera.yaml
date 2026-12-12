@@ -4,9 +4,9 @@
 
 links:
   internal-camera:
-    url: /webcam/
+    url: /webcam/webrtc
     icon: "📷"
-    label: Internal Camera
+    label: WebRTC Player
     condition:
       setting: camera-internal
       value: paxx12

@@ -36,22 +36,29 @@ toggle to **Disabled** to turn it off.
 
 ## Creating a Spool
 
-The **Create** tab of the **Spoolman** dialog makes a new spool for the
-detected tag and assigns it. It is enabled on any channel with no spool
-assigned whose tag reports a UID — on a channel that already has one, assign a
-spool instead. The form is seeded from the tag's vendor, material, colour and
-other data when it carries them; a blank or third-party tag starts from the
-palette defaults and is filled in by hand, then linked to the new spool by its
-UID. The filament name and density follow the chosen material, subtype and
-colour until edited. The form uses the same palettes as **User**, with
-diameter, density, and temperatures under **Advanced**.
+On an unassigned channel, wait for the reader to finish and open
+**Spoolman → Create**. With no tag, the form uses the printer's brand,
+material, subtype and first colour. Check the details and weight before
+saving. The new spool is assigned by ID, with no tag link. A readable tag
+supplies its own metadata. Fill in missing values for a blank tag.
+
+If creation succeeds but assignment fails, check the channel and use
+**Assign** with the saved spool number. Avoid creating a second record.
+
+**Read spool tags** rescans without resetting the channels. A missed read
+during loading keeps the spool assignment. **Reset**, physical removal
+detected by Klipper and **Clear Spool** still clear the assignment.
+When swapping untagged rolls without a sensor transition, assign the new
+roll yourself. The printer cannot distinguish them by RFID.
+
+**User** edits retain the spool ID. Confirm a change of material, brand,
+subtype or colour only if the same roll is still loaded. The edit affects
+the printer only. A subsequent tag read may restore the original details.
 
 ![Create tab, seeded from the detected tag](screenshots/filament-manager-spoolman-create-spool.png)
 
-UID ownership is rechecked on submit: if the tag turns out to belong to a spool
-already, that spool is assigned instead of a duplicate being created.
-With [native tags](#card-uid-storage) the tag is linked to the new spool right
-after it is created; otherwise it is stored in `card_uids`.
+For tagged rolls the form rechecks ownership on submit and assigns an existing
+owner if found. The link uses [native tags](#card-uid-storage) or `card_uids`.
 
 ## Assigning a Spool
 

@@ -56,6 +56,8 @@ check_perms() {
   fi
 }
 
+python3 "$ROOT_DIR/scripts/check_line_endings.py"
+
 echo ">> Unpacking firmware..."
 "$ROOT_DIR/scripts/helpers/unpack_firmware.sh" "$IN_FIRMWARE" "$BUILD_DIR"
 
@@ -122,6 +124,8 @@ if FILES=$(find "$ROOTFS_DIR" -type f -exec file {} + | grep "ELF" | grep -v "AR
   echo "$FILES"
   exit 1
 fi
+
+python3 "$ROOT_DIR/scripts/check_line_endings.py" --rootfs "$ROOTFS_DIR"
 
 echo ">> Create squash filesystem..."
 mksquashfs "$ROOTFS_DIR" "$BUILD_DIR/rk-unpacked/rootfs-v2.img" -comp zstd
