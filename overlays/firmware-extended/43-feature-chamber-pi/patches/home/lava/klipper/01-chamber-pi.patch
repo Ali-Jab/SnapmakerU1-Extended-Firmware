@@ -1,0 +1,36 @@
+--- a/klippy/extras/purifier.py
++++ b/klippy/extras/purifier.py
+@@ -124,2 +124,3 @@
+         self.purifier_mode = MODE_IDLE
++        self.chamber_pi = None
+         self.desired_chamber_temp = 0
+@@ -200,2 +201,3 @@
+     def _handle_ready(self):
++        self.chamber_pi = self.printer.lookup_object('chamber_pi', None)
+         self.timer_execution_counter = 0
+@@ -510,2 +512,3 @@
+     def _handle_cool_chamber_mode(self, eventtime):
++        pi_active = self.chamber_pi is not None and self.chamber_pi.update(self, eventtime)
+         if (self.external_temp_sensor is not None and
+@@ -535,3 +538,3 @@
+                     # 1-second noise: compares current temp to temp at last adjustment
+-                    if self.dynamic_fan_control and eventtime > self.dynamic_fan_power_adjust_time:
++                    if not pi_active and self.dynamic_fan_control and eventtime > self.dynamic_fan_power_adjust_time:
+                         self.dynamic_fan_power_adjust_time = eventtime + self.dynamic_fan_power_adjust_interval
+@@ -690,2 +693,4 @@
+     def _reset_chamber_mode(self):
++        if self.chamber_pi is not None:
++            self.chamber_pi.reset()
+         self.preheat_wait_enabled = False
+@@ -951,2 +956,4 @@
+         self.purifier_mode = MODE_COOL_CHAMBER
++        if self.chamber_pi is not None:
++            self.chamber_pi.start(self, gcmd)
+         if delay_off is not None:
+--- a/klippy/extras/temperature_sensor.py
++++ b/klippy/extras/temperature_sensor.py
+@@ -45,2 +45,4 @@
+         self.last_temp = temp
++        if self.name == 'cavity':
++            self.chamber_sample_time = self.reactor.monotonic()
+         if temp:

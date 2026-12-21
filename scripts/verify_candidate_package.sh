@@ -8,6 +8,7 @@ cd "$root"
 scripts/helpers/unpack_firmware.sh "$image" tmp/candidate-inspection
 unsquashfs -d tmp/candidate-inspection/rootfs tmp/candidate-inspection/rk-unpacked/rootfs.img
 python3 scripts/check_line_endings.py --rootfs tmp/candidate-inspection/rootfs
+CHAMBER_ROOTFS=tmp/candidate-inspection/rootfs python3 -B -m unittest scripts.test_chamber_pi -v
 python3 -B overlays/firmware-extended/13-patch-rfid/test/spool_workflow.py tmp/candidate-inspection/rootfs -v
 python3 scripts/verify_candidate.py --rootfs tmp/candidate-inspection/rootfs --image "$image" --sha "$sha" --report candidate-evidence/package-report.json
 

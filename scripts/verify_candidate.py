@@ -39,6 +39,8 @@ def verify(root, source, sha):
     for name in ("etc/init.d/rcS", "etc/init.d/S49extended-config"):
         require((root / name).stat().st_mode & stat.S_IXUSR, "Packaged startup script not executable: " + name)
     mappings = {
+        "home/lava/klipper/klippy/extras/chamber_pi.py": "43-feature-chamber-pi/root/home/lava/klipper/klippy/extras/chamber_pi.py",
+        "usr/local/share/firmware-config/extended/klipper/chamber_pi.cfg": "43-feature-chamber-pi/root/usr/local/share/firmware-config/extended/klipper/chamber_pi.cfg",
         "home/lava/moonraker/moonraker/components/spoollink.py": "38-feature-spoollink/root/home/lava/moonraker/moonraker/components/spoollink.py",
         "home/lava/klipper/klippy/extras/spoollink.py": "38-feature-spoollink/root/home/lava/klipper/klippy/extras/spoollink.py",
         "usr/local/share/spoollink/klipper.cfg": "38-feature-spoollink/root/usr/local/share/spoollink/klipper.cfg",
@@ -92,7 +94,13 @@ def verify(root, source, sha):
     ui = (root / "usr/local/filament-ui/html/script.js").read_text()
     require("sendFilamentEdit" in ui and "checkCreateChannel" in ui, "Local UI actions missing")
     require("access_token" in ui or "token" in ui, "Upstream authentication handling missing")
-    config = (root / "home/lava/origin_printer_data/config/fluidd.cfg").read_text()
+    stock_config = root / "home/lava/origin_printer_data/config"
+    require("[include extended/klipper/*.cfg]" in (stock_config / "printer.cfg").read_text(),
+            "Chamber settings include missing")
+    require('cp -rn "$DEFAULT_DIR/." "$EXTENDED_DIR/"' in
+            (root / "etc/init.d/S49extended-config").read_text(),
+            "Review upgrade handling of persistent chamber settings")
+    config = (stock_config / "fluidd.cfg").read_text()
     require("[gcode_macro SM_PRINT_AUTO_FEED]" in config, "TPU guard target missing")
     require("[gcode_macro AUTO_FEEDING_BATCH]" in config, "Manual batch interface missing")
     return {"versions": versions, "packaged_files": matched, "arm_elf_files": elf_count,
