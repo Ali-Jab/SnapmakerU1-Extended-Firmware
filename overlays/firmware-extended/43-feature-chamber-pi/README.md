@@ -56,6 +56,13 @@ cover leaves control with the native firmware.
 
 ## Operating limits
 
+The `window` setting is the half-width in °C. With the shipped 0.5 °C
+setting, the proposed PLA band is 31.5–32.5 °C and TPU is 28.5–29.5 °C.
+Inside the band (including its edges), the controller holds its previous
+demand and integral. Outside the band both terms use the distance to the
+nearest edge. Bed cooldown, fault and high-temperature overrides bypass
+the window. Existing files without `window` keep point control until updated.
+
 Positive chamber error increases exhaust. The controller reuses the purifier's
 ten-sample average and checks for overrides on its one-second tick. Normal
 corrections run every five seconds with a five percentage point step limit

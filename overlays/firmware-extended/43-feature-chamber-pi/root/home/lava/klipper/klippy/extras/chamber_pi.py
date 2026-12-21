@@ -7,9 +7,10 @@ import math
 class CoolingPI:
     """Positive error asks for more cooling. Gains use duty fractions and seconds."""
 
-    def __init__(self, kp, ki, minimum, bias):
+    def __init__(self, kp, ki, minimum, bias, window=0.):
         self.kp, self.ki = kp, ki
         self.minimum = minimum
+        self.window = window
         self.integral = self.speed = max(minimum, min(bias, 1.))
         self.running = self.speed >= .075
 
@@ -24,6 +25,12 @@ class CoolingPI:
         return max(.10, self.speed) if self.running else 0.
 
     def step(self, error, dt):
+        # A zero half-width preserves the original point controller, including
+        # its return to integral bias at zero error.
+        if self.window:
+            if abs(error) <= self.window:
+                return self.speed
+            error -= math.copysign(self.window, error)
         # Bound both the command and the integrator contribution at the current
         # slew limits. A large P term alone must not wind up the integrator.
         low = max(self.minimum, self.speed - .01 * dt)
@@ -56,6 +63,7 @@ class ChamberPI:
             return value
 
         self.minimum = setting('min_speed', .2, 0., 1.)
+        self.window = setting('window', 0., 0., 1.)
         if 0. < self.minimum < .1:
             raise config.error('Use min_speed 0 for stop/start or at least 0.1 for continuous exhaust')
         self.profiles = {}
@@ -91,7 +99,8 @@ class ChamberPI:
             return
         self.profile, self.target = profile, target
         self.full = min(full, cover.critical_chamber_temp)
-        self.loop = CoolingPI(kp, ki, self.minimum, cover._exhaust_fan.fan.last_fan_value)
+        self.loop = CoolingPI(kp, ki, self.minimum, cover._exhaust_fan.fan.last_fan_value,
+                              window=self.window)
         self.state = 'regulating'
         try:
             bed = float(gcmd.get('PI_BED', '0'))
@@ -172,7 +181,7 @@ class ChamberPI:
 
     def get_status(self, eventtime):
         return {'enabled': self.enabled, 'profile': self.profile, 'state': self.state,
-                'target': self.target, 'fault': self.fault,
+                'target': self.target, 'window': self.window, 'fault': self.fault,
                 'pi_speed': self.loop.speed if self.loop else None}
 
 

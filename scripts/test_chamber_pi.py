@@ -19,6 +19,15 @@ def module(name):
 
 
 class Control(unittest.TestCase):
+    def test_window_freezes_output_and_integral_and_uses_nearest_edge(self):
+        pi = module('chamber_pi').CoolingPI(.04, .002, .1, .4, window=.5)
+        self.assertAlmostEqual(pi.step(1., 5.), .425)
+        for _ in range(20):
+            for error in (.5, 0., -.5):
+                self.assertAlmostEqual(pi.step(error, 5.), .425)
+                self.assertAlmostEqual(pi.integral, .405)
+        self.assertAlmostEqual(pi.step(-1., 5.), .38)
+
     def test_response(self):
         # Integral bias starts at 60%. Five seconds at +1 C adds one point.
         pi = module('chamber_pi').CoolingPI(kp=.02, ki=.002, minimum=.2, bias=.6)
@@ -217,9 +226,28 @@ class Policy(unittest.TestCase):
         values = cfg['chamber_pi']
         self.assertFalse(values.getboolean('enabled'))
         self.assertEqual(values.getfloat('min_speed'), 0.)
+        self.assertEqual(values.getfloat('window'), .5)
         for material in ('pla', 'tpu'):
             self.assertEqual(values.getfloat(material + '_kp'), 0)
             self.assertEqual(values.getfloat(material + '_ki'), 0)
+
+    def test_windows_do_not_mask_overrides(self):
+        self.pi = self.mod.load_config(self.config.copy_with(window=.5))
+        self.start('PLA', PI_BED='55')
+        self.tick(100, 32.)
+        self.tick(105, 32.5)
+        self.assertEqual(self.commands, [])
+        self.assertEqual(self.pi.get_status(105)['window'], .5)
+        self.bed = (66., 55.)
+        self.tick(106, 32.)
+        self.bed = (55., 55.)
+        self.tick(107, 31.7)
+        self.sensor.last_temp = 38.
+        self.pi.update(self.cover, 108.)
+        self.assertEqual(self.commands, [1., .6, 1.])
+        for bad in (-.1, 2., float('nan')):
+            with self.assertRaises(ValueError):
+                self.mod.load_config(self.config.copy_with(window=bad))
 
     def test_zero_floor_stops_and_restarts_without_low_duty_or_chatter(self):
         self.pi = self.mod.load_config(self.config.copy_with(min_speed=0.))
