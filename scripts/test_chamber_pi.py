@@ -216,9 +216,37 @@ class Policy(unittest.TestCase):
         cfg.read(ROOT / 'usr/local/share/firmware-config/extended/klipper/chamber_pi.cfg')
         values = cfg['chamber_pi']
         self.assertFalse(values.getboolean('enabled'))
+        self.assertEqual(values.getfloat('min_speed'), 0.)
         for material in ('pla', 'tpu'):
             self.assertEqual(values.getfloat(material + '_kp'), 0)
             self.assertEqual(values.getfloat(material + '_ki'), 0)
+
+    def test_zero_floor_stops_and_restarts_without_low_duty_or_chatter(self):
+        self.pi = self.mod.load_config(self.config.copy_with(min_speed=0.))
+        self.start()
+        self.tick(100, 32.)
+        # Simulate small alternating demands inside the hysteresis band.
+        for i, (request, expected) in enumerate([
+                (.21, .21), (.13, .20), (.06, .20), (.04, 0.), (.12, 0.),
+                (.14, 0.), (.16, .20), (.10, .20), (.03, 0.), (.30, .30)]):
+            self.pi.loop.integral = self.pi.loop.speed = request
+            self.tick(105 + 5*i, 32.)
+            self.assertAlmostEqual(self.fan.last_fan_value, expected)
+        self.assertEqual(len(self.commands), 6)
+        self.tick(158, 38.)
+        self.assertEqual(self.fan.last_fan_value, 1.)
+
+    def test_zero_floor_regulates_to_off_then_bypasses_for_safety(self):
+        self.pi = self.mod.load_config(self.config.copy_with(min_speed=0.))
+        self.start('TPU')
+        for t in range(100, 1000, 5):
+            self.tick(t, 27.)
+        self.assertEqual(self.fan.last_fan_value, 0.)
+        self.assertTrue(all(d == 0. or d >= .20 for d in self.commands))
+        self.tick(1000, 35.)
+        self.assertEqual(self.fan.last_fan_value, 1.)
+        with self.assertRaises(ValueError):
+            self.mod.load_config(self.config.copy_with(min_speed=.04))
 
 
 @unittest.skipUnless(os.environ.get('CHAMBER_ROOTFS'), 'requires unpacked Klipper')

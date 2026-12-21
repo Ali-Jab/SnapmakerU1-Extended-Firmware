@@ -11,6 +11,17 @@ class CoolingPI:
         self.kp, self.ki = kp, ki
         self.minimum = minimum
         self.integral = self.speed = max(minimum, min(bias, 1.))
+        self.running = self.speed >= .15
+
+    def fan_command(self):
+        """Map continuous demand to stop or the usable fan range."""
+        if self.minimum:
+            return self.speed
+        if self.speed <= .05:
+            self.running = False
+        elif self.speed >= .15:
+            self.running = True
+        return max(.20, self.speed) if self.running else 0.
 
     def step(self, error, dt):
         # Bound both the command and the integrator contribution at the current
@@ -44,7 +55,9 @@ class ChamberPI:
                 raise config.error('Non-finite chamber_pi setting: ' + key)
             return value
 
-        self.minimum = setting('min_speed', .2, .1, 1.)
+        self.minimum = setting('min_speed', .2, 0., 1.)
+        if 0. < self.minimum < .1:
+            raise config.error('Use min_speed 0 for stop/start or at least 0.1 for continuous exhaust')
         self.profiles = {}
         for name, target, full in (('pla', 32., 38.), ('tpu', 29., 35.)):
             target = setting(name + '_target', target, 20., 40.)
@@ -133,7 +146,7 @@ class ChamberPI:
         if elapsed >= 5.:
             self.last_step = now
             self.loop.step(temp - self.target, 5.)
-        return self.loop.speed
+        return self.loop.fan_command()
 
     def update(self, cover, now):
         """Return True iff PI owns this cool-mode tick, including overrides."""
