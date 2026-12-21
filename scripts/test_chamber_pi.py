@@ -227,8 +227,8 @@ class Policy(unittest.TestCase):
         self.tick(100, 32.)
         # Simulate small alternating demands inside the hysteresis band.
         for i, (request, expected) in enumerate([
-                (.21, .21), (.13, .20), (.06, .20), (.04, 0.), (.12, 0.),
-                (.14, 0.), (.16, .20), (.10, .20), (.03, 0.), (.30, .30)]):
+                (.21, .21), (.10, .10), (.05, .10), (.02, 0.), (.04, 0.),
+                (.07, 0.), (.08, .10), (.05, .10), (.02, 0.), (.30, .30)]):
             self.pi.loop.integral = self.pi.loop.speed = request
             self.tick(105 + 5*i, 32.)
             self.assertAlmostEqual(self.fan.last_fan_value, expected)
@@ -242,7 +242,7 @@ class Policy(unittest.TestCase):
         for t in range(100, 1000, 5):
             self.tick(t, 27.)
         self.assertEqual(self.fan.last_fan_value, 0.)
-        self.assertTrue(all(d == 0. or d >= .20 for d in self.commands))
+        self.assertTrue(all(d == 0. or d >= .10 for d in self.commands))
         self.tick(1000, 35.)
         self.assertEqual(self.fan.last_fan_value, 1.)
         with self.assertRaises(ValueError):

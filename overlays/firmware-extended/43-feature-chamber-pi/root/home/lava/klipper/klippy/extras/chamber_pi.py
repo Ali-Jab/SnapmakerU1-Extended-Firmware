@@ -11,17 +11,17 @@ class CoolingPI:
         self.kp, self.ki = kp, ki
         self.minimum = minimum
         self.integral = self.speed = max(minimum, min(bias, 1.))
-        self.running = self.speed >= .15
+        self.running = self.speed >= .075
 
     def fan_command(self):
         """Map continuous demand to stop or the usable fan range."""
         if self.minimum:
             return self.speed
-        if self.speed <= .05:
+        if self.speed <= .025:
             self.running = False
-        elif self.speed >= .15:
+        elif self.speed >= .075:
             self.running = True
-        return max(.20, self.speed) if self.running else 0.
+        return max(.10, self.speed) if self.running else 0.
 
     def step(self, error, dt):
         # Bound both the command and the integrator contribution at the current

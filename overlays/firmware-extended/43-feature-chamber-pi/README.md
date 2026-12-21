@@ -23,7 +23,7 @@ chosen minimum. The exhaust reports commanded duty without a tachometer.
    Klipper while idle. The initial 32/38 °C PLA and 29/35 °C TPU values are
    proposed targets and full-exhaust thresholds. The shipped `min_speed: 0`
    permits stopping the exhaust. Existing installations keep their previous
-   floor until explicitly changed. Use `min_speed: 0.20` for continuous exhaust.
+   floor until explicitly changed. Use `min_speed: 0.10` for continuous exhaust.
    Gains use fractional duty per °C and fractional duty per °C per second.
 3. In a copy of the relevant single-material Orca preset, append the matching
    arguments to the existing `SET_PURIFIER_MODE MODE=1` command after
@@ -60,10 +60,10 @@ Positive chamber error increases exhaust. The controller reuses the purifier's
 ten-sample average and checks for overrides on its one-second tick. Normal
 corrections run every five seconds with a five percentage point step limit
 and conditional integration. With a zero floor these limits apply to the
-continuous PI demand. The exhaust stops at 5% demand and restarts at 15% demand,
-commanding at least 20% while running. This hysteresis prevents small changes
+continuous PI demand. The exhaust stops at 2.5% demand and restarts at 7.5% demand,
+commanding at least 10% while running. This hysteresis prevents small changes
 near the switching point from repeatedly cycling the motor. The transition
-between off and 20% bypasses the normal slew limit. Full-speed overrides
+between off and 10% bypasses the normal slew limit. Full-speed overrides
 still take priority, including from stopped. Circulation is independent.
 The integrator starts at the slicer's baseline
 duty. Exhaust alone cannot maintain a lower bound on chamber temperature.
